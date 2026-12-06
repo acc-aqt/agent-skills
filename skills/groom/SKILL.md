@@ -7,7 +7,7 @@ argument-hint: "[optional focus: an epic, milestone, or label; and/or 'only <che
 
 # Groom
 
-Grooming works **across** issues: how they rank, overlap, block each other, and collide with work already in flight. Per-issue work (agent briefs, moving an issue to `ready-for-agent`) belongs to triage. If a `triage` skill is available in this session, point the user to `/triage`; otherwise say "triage" and leave the method to them.
+Grooming works **across** issues: how they rank, overlap, block each other, and collide with work already in flight. Per-issue work (agent briefs, moving an issue to `ready-for-agent` or `ready-for-human`) belongs to triage; groom ranks agent and human work together and never reroutes between them. If a `triage` skill is available in this session, point the user to `/triage`; otherwise say "triage" and leave the method to them.
 
 The run is **read-only on GitHub until the user approves**. Every GitHub write happens in step 5, in one batch; the only local write is the HTML report.
 
@@ -36,18 +36,19 @@ Fetch cheaply first; read full text only where a decision needs it.
 1. **Index** every open issue, without bodies or comments:
    `gh issue list --state open --limit 500 --json number,title,labels,createdAt,issueType,milestone,reactionGroups,parent,subIssuesSummary,blockedBy,blocking,assignees`
    If this returns exactly 500 issues, the index is truncated: say so and ask for a scope (step 1.3) before going on.
-   The **backlog** is open issues that are unlabeled, `needs-triage`, `ready-for-agent`, or queued, excluding epics and in-progress issues.
+   The **backlog** is open issues that are unlabeled, `needs-triage`, `ready-for-agent`, `ready-for-human`, or queued, excluding epics and in-progress issues. Each ready issue has a **lane**: `human` for `ready-for-human`, `agent` for `ready-for-agent` and queued.
+   **Context issues** are open `needs-info` issues. They count for duplicates and dependencies only: no priority, never in Start next.
 2. **Size check**: if the backlog (after any focus) exceeds `MAX_BACKLOG`, stop. Group the backlog by epic, milestone, and label from the index, print the groups with their counts, and ask which one to groom first.
-3. **Bodies** of backlog issues, which dependency and severity checks need:
-   `gh issue view <n> --json body` (or one `gh issue list ... --json number,body` call filtered to the backlog).
-4. **Candidate clusters**: from titles, labels, and bodies, group issues that may be duplicates, overlaps, or dependencies of each other. Fetch **comments** only for issues in a cluster and for bug issues: `gh issue view <n> --json comments`. Comments are evidence: an issue whose comments say "already fixed", "duplicate of", or "blocked on" is judged by them, not by its body alone.
+3. **Bodies** of backlog and context issues, which dependency and severity checks need:
+   `gh issue view <n> --json body` (or one `gh issue list ... --json number,body` call filtered to them).
+4. **Candidate clusters**: from titles, labels, and bodies of backlog and context issues, group issues that may be duplicates, overlaps, or dependencies of each other. Fetch **comments** only for issues in a cluster and for bug issues: `gh issue view <n> --json comments`. Comments are evidence: an issue whose comments say "already fixed", "duplicate of", or "blocked on" is judged by them, not by its body alone.
 5. **Epics**: open epics with their sub-issues and order, and open milestones with due dates. Context for priority only; epics are not groomed themselves.
 6. **In flight**: every open PR and every in-progress issue's branch, with its changed files:
    `gh pr list --state open --json number,title,headRefName,files,isDraft,labels`
    The `files` field caps at 100; for a PR showing exactly 100, use `gh pr diff <n> --name-only`.
    For an in-progress issue without a PR, find its branch (`git ls-remote --heads origin`, matching the issue number) and diff it: `git fetch origin <branch> && git diff --name-only origin/<default>...FETCH_HEAD`.
 
-Done when every backlog issue has a body, every cluster member and bug has its comments, and every in-flight item has a changed-file list.
+Done when every backlog and context issue has a body, every cluster member and bug has its comments, and every in-flight item has a changed-file list.
 
 ## 3. Analyse
 
@@ -74,9 +75,9 @@ Rank the backlog by the first rule that separates two issues:
 3. bugs before enhancements;
 4. the rest, by total reactions (most first), then oldest first.
 
-A blocked issue never outranks its blocker.
+A blocked issue never outranks its blocker. An issue blocked by a context (`needs-info`) issue keeps its rank but cannot enter Start next; it goes to Wait.
 
-Then cut the ranked list into buckets:
+Agent and human issues share one ranking and one set of buckets. Then cut the ranked list into buckets:
 - `prio:high`: the top of the list, capped at what could start in the next cycle (about 10% of the backlog, at least one, unless the repo documents a cycle size). Severe bugs are always high, even past the cap;
 - `prio:medium`: the rest of the issues decided by rules 1–3;
 - `prio:low`: everything else. Low is the default.
@@ -87,10 +88,11 @@ Note the deciding rule next to each assignment.
 
 Skip this check, and say so in the report, when nothing is in flight.
 
-Otherwise, work out the **footprint** (likely modules touched) of the Start-next shortlist plus the next five `ready-for-agent` or queued issues by priority. Take paths and module names the issue text names. For the rest, dispatch one read-only Explore subagent with the batch to name the likely modules; an issue it cannot place is "unknown".
+Otherwise, work out the **footprint** (likely modules touched) of the Start-next shortlist plus the next five issues by priority in each lane. Take paths and module names the issue text names. For the rest, dispatch one read-only Explore subagent with the batch to name the likely modules, or "no code" for work that changes no code (a decision, credentials, a vendor call, a design review); an issue it cannot place is "unknown".
 
 Compare each footprint with every in-flight changed-file list, at module level (same directory or crate/package). Verdict per issue:
 - **start now**: no overlap;
+- **no code**: no code footprint, so nothing to collide with; counts as start now;
 - **wait for #N**: overlap with in-flight item #N; name the shared modules;
 - **unknown**: footprint unknown.
 Conflict risk lasts only until #N merges, so it lives in the report and never on GitHub.
@@ -101,11 +103,11 @@ Done when every backlog issue has a priority, every shortlisted issue has a conf
 
 The report has six sections:
 
-1. **Start next**: up to five issues to start now, by priority, each with its conflict verdict.
-2. **Wait**: issues held by conflict risk or open blockers, with what they wait on.
+1. **Start next**: two lanes, agent and human, each with up to five issues to start now, by priority, each with its conflict verdict.
+2. **Wait**: issues held by conflict risk or open blockers, with what they wait on; an issue blocked by a `needs-info` issue waits on "info in #N".
 3. **Duplicates and overlaps**: each cluster with the proposed action.
 4. **Dependencies**: proposed edges and parent links, each with its reason; suspect existing edges.
-5. **Needs triage**: unlabeled and `needs-triage` issues worth triaging soon.
+5. **Needs triage**: unlabeled and `needs-triage` issues worth triaging soon, plus ready issues that look routed to the wrong lane (for example an agent issue that needs a product decision), with a one-line reason. Groom does not relabel them.
 6. **Proposed changes**: one numbered list of every write step 5 would make, written as the exact `gh` commands. Stale-label removals (step 5.3) are listed one per line, like every other write.
 
 ### HTML report
@@ -125,12 +127,12 @@ JSON shape (omit sections a scoped `only <check>` run skipped, and say why in `n
   "checks": ["duplicates"], "phase": "proposed",
   "notes": ["Conflict risk skipped: nothing in flight."],
   "summary": { "backlog": 42, "high": 4, "medium": 11, "low": 27, "duplicates": 2, "overlaps": 1, "dependencies": 5, "inFlight": 3 },
-  "startNext": [{ "number": 12, "title": "...", "priority": "high", "verdict": "start now | wait for #N | unknown", "note": "shares src/api with #40" }],
-  "wait": [{ "number": 15, "title": "...", "waitsOn": "#40 (src/api) or blocked by #9" }],
+  "startNext": [{ "number": 12, "title": "...", "lane": "agent | human", "priority": "high", "verdict": "start now | no code | wait for #N | unknown", "note": "shares src/api with #40" }],
+  "wait": [{ "number": 15, "title": "...", "waitsOn": "#40 (src/api), blocked by #9, or info in #31" }],
   "clusters": [{ "kind": "duplicate | overlap", "issues": [7, 19], "original": 7, "action": "close #19 as duplicate of #7" }],
   "dependencies": [{ "issue": 21, "kind": "blocked-by | parent | suspect", "target": 9, "reason": "needs the schema from #9" }],
   "needsTriage": [{ "number": 30, "title": "...", "why": "reported crash, unlabeled" }],
-  "ranking": [{ "rank": 1, "number": 12, "title": "...", "current": "low or null", "proposed": "high", "rule": "0: severe bug" }],
+  "ranking": [{ "rank": 1, "number": 12, "title": "...", "lane": "agent | human or null", "current": "low or null", "proposed": "high", "rule": "0: severe bug" }],
   "changes": [{ "id": 1, "description": "Raise #12 to high", "command": "gh issue edit 12 --add-label prio:high" }]
 }
 ```
@@ -139,7 +141,7 @@ Priorities in the JSON are `high`, `medium`, `low`, or `null`, whatever the repo
 
 ### In the session
 
-Print a short summary (backlog size, bucket counts, the Start-next issues), the HTML path, and the numbered **Proposed changes** list. The other sections live in the HTML only.
+Print a short summary (backlog size, bucket counts, the Start-next issues per lane), the HTML path, and the numbered **Proposed changes** list. The other sections live in the HTML only.
 
 Then ask which numbered changes to apply. Accept `all`, `none`, a list or ranges (`1-5, 8`), or the `apply 1, 3, 4` / `apply none` line that the report's "Copy selection" button produces.
 

@@ -23,6 +23,7 @@
   h1 { margin: 0 0 4px; font-size: 26px; }
   h2 { margin: 40px 0 12px; font-size: 19px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
   h2 .count { color: var(--muted); font-weight: normal; font-size: 15px; }
+  h3 { margin: 20px 0 8px; font-size: 16px; }
   a { color: var(--accent); text-decoration: none; }
   a:hover { text-decoration: underline; }
   .meta { color: var(--muted); }
@@ -121,11 +122,22 @@ GROOM_DATA
   }
 
   function verdictPill(verdict) {
-    const cls = verdict === "start now" ? "s-ok" : verdict === "unknown" ? "s-muted" : "s-warn";
+    const cls = verdict === "start now" || verdict === "no code" ? "s-ok" : verdict === "unknown" ? "s-muted" : "s-warn";
     return el("span", { class: "pill " + cls, text: verdict || "unknown" });
   }
 
   function startNext(items) {
+    const lanes = [["agent", "Agent lane"], ["human", "Human lane"]];
+    return el("div", {}, lanes.map(function (lane) {
+      const laneItems = items.filter(function (i) { return i.lane === lane[0]; });
+      return el("div", {}, [
+        el("h3", {}, [lane[1] + " ", el("span", { class: "count meta", text: "(" + laneItems.length + ")" })]),
+        laneItems.length ? startNextTable(laneItems) : el("p", { class: "empty", text: "Nothing here." })
+      ]);
+    }));
+  }
+
+  function startNextTable(items) {
     return table(
       [{ label: "Issue", cls: "num" }, { label: "Title" }, { label: "Priority" }, { label: "Conflict verdict" }],
       items.map(function (i) {
@@ -187,12 +199,12 @@ GROOM_DATA
 
   function ranking(items) {
     return table(
-      [{ label: "Rank", cls: "num" }, { label: "Issue", cls: "num" }, { label: "Title" }, { label: "Current" }, { label: "Proposed" }, { label: "Deciding rule" }],
+      [{ label: "Rank", cls: "num" }, { label: "Issue", cls: "num" }, { label: "Title" }, { label: "Lane" }, { label: "Current" }, { label: "Proposed" }, { label: "Deciding rule" }],
       items.map(function (r) {
         const changed = (r.current || null) !== (r.proposed || null);
         return el("tr", { class: changed ? "changed" : "" }, [
           el("td", { class: "num", text: r.rank }), el("td", { class: "num" }, issueLink(r.number)), el("td", {}, r.title),
-          el("td", {}, priorityPill(r.current)), el("td", {}, priorityPill(r.proposed)), el("td", {}, withIssueLinks(r.rule))
+          el("td", { class: r.lane ? "" : "meta", text: r.lane || "—" }), el("td", {}, priorityPill(r.current)), el("td", {}, priorityPill(r.proposed)), el("td", {}, withIssueLinks(r.rule))
         ]);
       })
     );
