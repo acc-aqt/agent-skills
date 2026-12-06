@@ -2,7 +2,7 @@
 name: groom
 description: Groom a GitHub backlog across issues - rank priority, find duplicates and dependencies, and flag merge-conflict risk against work in flight. Report first, apply approved changes in one batch.
 disable-model-invocation: true
-argument-hint: "[optional focus, e.g. an epic number or 'only conflicts']"
+argument-hint: "[optional focus: an epic, milestone, or label; and/or 'only <check>']"
 ---
 
 # Groom
@@ -19,11 +19,15 @@ The run is **read-only until the user approves**. Every write happens in step 5,
 2. Learn the repo's **conventions** from `AGENTS.md`, `CLAUDE.md`, and `docs/agents/*.md` (all optional; `docs/agents/` is written by `/setup-matt-pocock-skills`):
    - the triage-label mapping (`docs/agents/triage-labels.md`); default to `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`;
    - which labels mean **queued**, **in progress**, and **epic**, and how epics map to releases or ordering;
+   - which labels mean **high**, **medium**, and **low** priority; default to `prio:high`, `prio:medium`, `prio:low`. Every `prio:*` below means the repo's priority labels;
    - any definition of a **severe** bug, which replaces the default in step 3.
    Fallbacks where the repo is silent: in progress = open PRs plus any label containing `in-progress`; epic = any issue with sub-issues or an `epic` label.
-3. Note the user's focus argument, if any, and narrow the run to it. A focused run only proposes changes for issues inside the focus.
+3. Parse the user's argument, if any. It has two optional parts:
+   - **scope**: an epic, milestone, or label. Narrow the backlog to it; the run only proposes changes for issues inside the scope;
+   - **checks**: `only <check>`, where check is `duplicates`, `dependencies`, `priority`, or `conflicts` (several allowed, comma-separated). Run only those checks in step 3 and report only their sections in step 4. `conflicts` still needs a priority ranking for its shortlist: compute it, but propose no priority changes.
+   Anything else: ask what the user meant before gathering.
 
-Done when you can name, for this repo, the label strings for each triage state, queued, in progress, and epic.
+Done when you can name, for this repo, the label strings for each triage state, each priority, queued, in progress, and epic.
 
 ## 2. Gather
 
@@ -31,6 +35,7 @@ Fetch cheaply first; read full text only where a decision needs it.
 
 1. **Index** every open issue, without bodies or comments:
    `gh issue list --state open --limit 500 --json number,title,labels,createdAt,issueType,milestone,reactionGroups,parent,subIssuesSummary,blockedBy,blocking,assignees`
+   If this returns exactly 500 issues, the index is truncated: say so and ask for a scope (step 1.3) before going on.
    The **backlog** is open issues that are unlabeled, `needs-triage`, `ready-for-agent`, or queued, excluding epics and in-progress issues.
 2. **Size check**: if the backlog (after any focus) exceeds `MAX_BACKLOG`, stop. Group the backlog by epic, milestone, and label from the index, print the groups with their counts, and ask which one to groom first.
 3. **Bodies** of backlog issues, which dependency and severity checks need:
@@ -109,7 +114,7 @@ Then ask which numbered changes to apply (all, a subset, or none).
 
 Apply only the approved changes, in this order:
 
-1. Create missing priority labels: `gh label create prio:high --color B60205`, `prio:medium` (`FBCA04`), `prio:low` (`0E8A16`).
+1. Create missing priority labels (only the `prio:*` defaults; repo-documented labels already exist): `gh label create prio:high --color B60205`, `prio:medium` (`FBCA04`), `prio:low` (`0E8A16`).
 2. Add `needs-triage` to approved unlabeled issues.
 3. Stale priority: `gh issue edit <n> --remove-label prio:<old>` for each issue whose bucket changed, and for each in-progress issue that still carries a `prio:*` label. Closed issues are left alone.
 4. Priority: `gh issue edit <n> --add-label prio:<p>`.
