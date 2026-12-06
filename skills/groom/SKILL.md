@@ -7,45 +7,53 @@ argument-hint: "[optional focus, e.g. an epic number or 'only conflicts']"
 
 # Groom
 
-Grooming works **across** issues: how they rank, overlap, block each other, and collide with work already in flight. Per-issue work (agent briefs, moving an issue to `ready-for-agent`) belongs to `/triage`; point the user there instead of doing it.
+Grooming works **across** issues: how they rank, overlap, block each other, and collide with work already in flight. Per-issue work (agent briefs, moving an issue to `ready-for-agent`) belongs to triage. If a `triage` skill is available in this session, point the user to `/triage`; otherwise say "triage" and leave the method to them.
 
 The run is **read-only until the user approves**. Every write happens in step 5, in one batch.
+
+**Size limit**: `MAX_BACKLOG = 150`. Above this many backlog issues, a single run gets too shallow to trust; step 2 asks for a focus instead. Change the number here if your backlogs need it.
 
 ## 1. Orient
 
 1. Confirm the tracker is GitHub: `gh repo view --json nameWithOwner`. If the repo has no GitHub remote, or `docs/agents/issue-tracker.md` names another tracker, stop and say grooming supports GitHub only.
-2. Learn the repo's **conventions** from `AGENTS.md`, `CLAUDE.md`, and `docs/agents/*.md` (all optional):
-   - the triage-label mapping (`docs/agents/triage-labels.md`); default to the canonical names `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`;
-   - which labels mean **queued**, **in progress**, and **epic**, and how epics map to releases or ordering.
+2. Learn the repo's **conventions** from `AGENTS.md`, `CLAUDE.md`, and `docs/agents/*.md` (all optional; `docs/agents/` is written by `/setup-matt-pocock-skills`):
+   - the triage-label mapping (`docs/agents/triage-labels.md`); default to `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`;
+   - which labels mean **queued**, **in progress**, and **epic**, and how epics map to releases or ordering;
+   - any definition of a **severe** bug, which replaces the default in step 3.
    Fallbacks where the repo is silent: in progress = open PRs plus any label containing `in-progress`; epic = any issue with sub-issues or an `epic` label.
-3. Note the user's focus argument, if any, and narrow the run to it.
+3. Note the user's focus argument, if any, and narrow the run to it. A focused run only proposes changes for issues inside the focus.
 
 Done when you can name, for this repo, the label strings for each triage state, queued, in progress, and epic.
 
 ## 2. Gather
 
-1. **Backlog**: open issues that are unlabeled, `needs-triage`, `ready-for-agent`, or queued.
-   `gh issue list --state open --limit 500 --json number,title,body,comments,labels,createdAt,parent,subIssues,blockedBy,blocking,assignees`
-   Comments are evidence: an issue whose comments say "already fixed", "duplicate of", or "blocked on" is judged by them, not by its body alone.
-2. **Epics**: open epics with their sub-issues and order. Context for priority only; epics are not groomed themselves.
-3. **In flight**: every open PR and every in-progress issue's branch, with its changed files:
+Fetch cheaply first; read full text only where a decision needs it.
+
+1. **Index** every open issue, without bodies or comments:
+   `gh issue list --state open --limit 500 --json number,title,labels,createdAt,issueType,milestone,reactionGroups,parent,subIssuesSummary,blockedBy,blocking,assignees`
+   The **backlog** is open issues that are unlabeled, `needs-triage`, `ready-for-agent`, or queued, excluding epics and in-progress issues.
+2. **Size check**: if the backlog (after any focus) exceeds `MAX_BACKLOG`, stop. Group the backlog by epic, milestone, and label from the index, print the groups with their counts, and ask which one to groom first.
+3. **Bodies** of backlog issues, which dependency and severity checks need:
+   `gh issue view <n> --json body` (or one `gh issue list ... --json number,body` call filtered to the backlog).
+4. **Candidate clusters**: from titles, labels, and bodies, group issues that may be duplicates, overlaps, or dependencies of each other. Fetch **comments** only for issues in a cluster and for bug issues: `gh issue view <n> --json comments`. Comments are evidence: an issue whose comments say "already fixed", "duplicate of", or "blocked on" is judged by them, not by its body alone.
+5. **Epics**: open epics with their sub-issues and order, and open milestones with due dates. Context for priority only; epics are not groomed themselves.
+6. **In flight**: every open PR and every in-progress issue's branch, with its changed files:
    `gh pr list --state open --json number,title,headRefName,files,isDraft,labels`
    The `files` field caps at 100; for a PR showing exactly 100, use `gh pr diff <n> --name-only`.
    For an in-progress issue without a PR, find its branch (`git ls-remote --heads origin`, matching the issue number) and diff it: `git fetch origin <branch> && git diff --name-only origin/<default>...FETCH_HEAD`.
-4. **Footprint** of each backlog issue: the modules it will likely touch. Take paths and module names the issue text names. For a `ready-for-agent` or queued issue whose text names none, dispatch a read-only Explore subagent (batch several issues per agent) to name the likely modules.
 
-Done when every backlog issue has a footprint (or is marked "unknown") and every in-flight item has a changed-file list.
+Done when every backlog issue has a body, every cluster member and bug has its comments, and every in-flight item has a changed-file list.
 
 ## 3. Analyse
 
-Run all four checks over the whole backlog.
+Run the checks in this order; each uses the one before.
 
 ### Duplicates
 
 Cluster issues by shared intent, not shared words. Within a cluster decide:
 - **duplicate**: same outcome; the older or better-specified issue is the original;
 - **overlap**: partly shared scope; propose a "related to" comment on both.
-Also check each backlog issue against recently closed issues (`gh issue list --state closed --limit 100`) for work already done.
+Also check each cluster against recently closed issues (`gh issue list --state closed --limit 100 --json number,title,stateReason`) for work already done.
 
 ### Dependencies
 
@@ -53,22 +61,36 @@ An issue is **blocked** when it needs another issue's output first: an API, a da
 
 ### Priority
 
-Assign `prio:high`, `prio:medium`, or `prio:low` by this order:
-1. issues in the epic currently being built (the one with in-flight work, or the repo's documented next release);
+Rank the backlog by the first rule that separates two issues:
+
+0. **severe bugs**: a bug (`issueType` Bug, or a `bug` label when the issue has no type) that has a label containing `critical`, `severity`, `p0`, or `security`, or whose body or comments describe data loss, a crash, a security hole, or a broken main workflow. A repo definition from step 1 replaces this test;
+1. issues in the epic currently being built: the one with in-flight work, the repo's documented next release, or the open milestone with the nearest due date;
 2. issues that unblock the most other issues;
 3. bugs before enhancements;
-4. the rest, oldest first.
-A blocked issue never outranks its blocker. Note the deciding rule next to each assignment.
+4. the rest, by total reactions (most first), then oldest first.
+
+A blocked issue never outranks its blocker.
+
+Then cut the ranked list into buckets:
+- `prio:high`: the top of the list, capped at what could start in the next cycle (about 10% of the backlog, at least one, unless the repo documents a cycle size). Severe bugs are always high, even past the cap;
+- `prio:medium`: the rest of the issues decided by rules 1–3;
+- `prio:low`: everything else. Low is the default.
+
+Note the deciding rule next to each assignment.
 
 ### Conflict risk
 
-Compare each `ready-for-agent` or queued issue's footprint with every in-flight changed-file list, at module level (same directory or crate/package). Verdict per issue:
+Skip this check, and say so in the report, when nothing is in flight.
+
+Otherwise, work out the **footprint** (likely modules touched) of the Start-next shortlist plus the next five `ready-for-agent` or queued issues by priority. Take paths and module names the issue text names. For the rest, dispatch one read-only Explore subagent with the batch to name the likely modules; an issue it cannot place is "unknown".
+
+Compare each footprint with every in-flight changed-file list, at module level (same directory or crate/package). Verdict per issue:
 - **start now**: no overlap;
 - **wait for #N**: overlap with in-flight item #N; name the shared modules;
 - **unknown**: footprint unknown.
 Conflict risk lasts only until #N merges, so it lives in the report and never on GitHub.
 
-Done when every backlog issue has a priority, a conflict verdict (if `ready-for-agent` or queued), and has been compared against every other issue for duplicates and dependencies.
+Done when every backlog issue has a priority, every shortlisted issue has a conflict verdict (or the check was skipped), and every cluster has a duplicate/overlap/dependency decision.
 
 ## 4. Report
 
@@ -78,8 +100,8 @@ Print the report in the session:
 2. **Wait**: issues held by conflict risk or open blockers, with what they wait on.
 3. **Duplicates and overlaps**: each cluster with the proposed action.
 4. **Dependencies**: proposed edges and parent links, each with its reason; suspect existing edges.
-5. **Needs `/triage`**: unlabeled and `needs-triage` issues worth triaging soon.
-6. **Proposed changes**: one numbered list of every write step 5 would make, written as the exact `gh` commands.
+5. **Needs triage**: unlabeled and `needs-triage` issues worth triaging soon.
+6. **Proposed changes**: one numbered list of every write step 5 would make, written as the exact `gh` commands. Stale-label removals (step 5.3) are listed one per line, like every other write.
 
 Then ask which numbered changes to apply (all, a subset, or none).
 
@@ -89,10 +111,11 @@ Apply only the approved changes, in this order:
 
 1. Create missing priority labels: `gh label create prio:high --color B60205`, `prio:medium` (`FBCA04`), `prio:low` (`0E8A16`).
 2. Add `needs-triage` to approved unlabeled issues.
-3. Priority: `gh issue edit <n> --add-label prio:<p>`, removing any other `prio:*` label.
-4. Dependencies: `gh issue edit <n> --add-blocked-by <m>`; parents: `gh issue edit <n> --parent <epic>`.
-5. Duplicates: copy any unique details from the duplicate into a comment on the original, then `gh issue close <dup> --duplicate-of <original> --comment "<body>"`.
-6. Overlaps: comment "Related to #<m>: <one line on the shared scope>" on both.
+3. Stale priority: `gh issue edit <n> --remove-label prio:<old>` for each issue whose bucket changed, and for each in-progress issue that still carries a `prio:*` label. Closed issues are left alone.
+4. Priority: `gh issue edit <n> --add-label prio:<p>`.
+5. Dependencies: `gh issue edit <n> --add-blocked-by <m>`; parents: `gh issue edit <n> --parent <epic>`.
+6. Duplicates: copy any unique details from the duplicate into a comment on the original, then `gh issue close <dup> --duplicate-of <original> --comment "<body>"`.
+7. Overlaps: comment "Related to #<m>: <one line on the shared scope>" on both.
 
 Start every comment with:
 
