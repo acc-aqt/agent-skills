@@ -11,7 +11,7 @@ Grooms a GitHub backlog across issues, which `/triage` (one issue at a time) doe
 - **Dependencies**: proposes GitHub "blocked by" links and epic parents.
 - **Merge-conflict risk**: compares the modules the top-ranked ready issues will likely touch with the files changed on open PRs and in-progress branches, and says "start now" or "wait for #N".
 
-It prints a report first and applies only the changes you approve, in one batch. It reads each repo's conventions at run time from `AGENTS.md`/`CLAUDE.md` and the `docs/agents/*.md` files that `/setup-matt-pocock-skills` writes, so it needs no per-repo setup. It is built as a companion to mattpocock/skills but works without them, falling back to default label names. Backlogs over 150 issues are groomed one epic, milestone, or label at a time (the limit is set at the top of `SKILL.md`). GitHub only, via the `gh` CLI (2.94+ for `--add-blocked-by`).
+It writes the report as an HTML page (opened in your browser) with a short summary in the session, and applies only the changes you approve, in one batch. Approve in the terminal (`all`, `1-5, 8`), or tick changes in the page and paste the line its "Copy selection" button copies. After applying, the page is updated with each change's status. It reads each repo's conventions at run time from `AGENTS.md`/`CLAUDE.md` and the `docs/agents/*.md` files that `/setup-matt-pocock-skills` writes, so it needs no per-repo setup. It is built as a companion to mattpocock/skills but works without them, falling back to default label names. Backlogs over 150 issues are groomed one epic, milestone, or label at a time (the limit is set at the top of `SKILL.md`). GitHub only, via the `gh` CLI (2.94+ for `--add-blocked-by`).
 
 ### Testing
 

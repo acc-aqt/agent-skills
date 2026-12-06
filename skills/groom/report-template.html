@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grooming report</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --border: #d1d9e0; --panel: #f6f8fa;
+    --accent: #0969da; --high: #cf222e; --medium: #9a6700; --low: #1a7f37;
+    --ok: #1a7f37; --warn: #9a6700; --bad: #cf222e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --border: #3d444d; --panel: #151b23;
+      --accent: #4493f8; --high: #f85149; --medium: #d29922; --low: #3fb950;
+      --ok: #3fb950; --warn: #d29922; --bad: #f85149;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 32px 24px 64px; }
+  h1 { margin: 0 0 4px; font-size: 26px; }
+  h2 { margin: 40px 0 12px; font-size: 19px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+  h2 .count { color: var(--muted); font-weight: normal; font-size: 15px; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .meta { color: var(--muted); }
+  .notes { margin: 12px 0 0; padding: 10px 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; color: var(--muted); }
+  .notes p { margin: 2px 0; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; margin-top: 20px; }
+  .tile { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; }
+  .tile .value { font-size: 24px; font-weight: 600; }
+  .tile .label { color: var(--muted); font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; vertical-align: top; padding: 7px 10px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; font-size: 13px; }
+  td.num, th.num { text-align: right; white-space: nowrap; width: 1%; }
+  td.nowrap { white-space: nowrap; }
+  th.narrow, td.narrow { width: 1%; white-space: nowrap; }
+  .pill { display: inline-block; padding: 0 8px; border-radius: 999px; border: 1px solid currentColor; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .p-high { color: var(--high); } .p-medium { color: var(--medium); } .p-low { color: var(--low); } .p-none { color: var(--muted); }
+  .s-ok { color: var(--ok); } .s-warn { color: var(--warn); } .s-bad { color: var(--bad); } .s-muted { color: var(--muted); }
+  .changed { font-weight: 600; }
+  .empty { color: var(--muted); font-style: italic; }
+  code { font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; word-break: break-all; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .toolbar output { color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+  button { font: inherit; font-size: 13px; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel); color: var(--fg); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .error { color: var(--bad); font-size: 13px; margin-top: 4px; }
+</style>
+</head>
+<body>
+<main id="report"></main>
+
+<script id="groom-data" type="application/json">
+GROOM_DATA
+</script>
+
+<script>
+(function () {
+  const data = JSON.parse(document.getElementById("groom-data").textContent);
+  const root = document.getElementById("report");
+  const applied = data.phase === "applied";
+
+  function el(tag, attrs, children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs || {})) {
+      if (key === "text") node.textContent = value;
+      else node.setAttribute(key, value);
+    }
+    for (const child of [].concat(children || [])) {
+      if (child == null) continue;
+      node.append(typeof child === "string" || typeof child === "number" ? String(child) : child);
+    }
+    return node;
+  }
+
+  function issueLink(number) {
+    return el("a", { href: "https://github.com/" + data.repo + "/issues/" + number, target: "_blank", text: "#" + number });
+  }
+
+  function withIssueLinks(text) {
+    const parts = String(text || "").split(/(#\d+)/);
+    return parts.map(function (part) { return /^#\d+$/.test(part) ? issueLink(part.slice(1)) : part; });
+  }
+
+  function priorityPill(priority) {
+    if (!priority) return el("span", { class: "pill p-none", text: "none" });
+    return el("span", { class: "pill p-" + priority, text: priority });
+  }
+
+  function section(title, items, render) {
+    root.append(el("h2", {}, [title + " ", el("span", { class: "count", text: "(" + (items || []).length + ")" })]));
+    root.append(items && items.length ? render(items) : el("p", { class: "empty", text: "Nothing here." }));
+  }
+
+  function table(headers, rows) {
+    const head = el("tr", {}, headers.map(function (h) { return el("th", { class: h.cls || "", text: h.label }); }));
+    return el("table", {}, [el("thead", {}, head), el("tbody", {}, rows)]);
+  }
+
+  function header() {
+    const s = data.summary || {};
+    const scope = data.scope ? "Scope: " + data.scope : "Scope: whole backlog";
+    const checks = data.checks && data.checks.length ? " · Checks: " + data.checks.join(", ") : " · All checks";
+    const phase = applied ? " · Changes applied" : " · Proposed, not yet applied";
+    root.append(el("h1", { text: "Grooming report — " + data.repo }));
+    root.append(el("div", { class: "meta", text: data.date + " · " + scope + checks + phase }));
+    if (data.notes && data.notes.length) {
+      root.append(el("div", { class: "notes" }, data.notes.map(function (n) { return el("p", {}, withIssueLinks(n)); })));
+    }
+    const tiles = [
+      ["Backlog", s.backlog], ["prio:high", s.high], ["prio:medium", s.medium], ["prio:low", s.low],
+      ["Duplicates", s.duplicates], ["Overlaps", s.overlaps], ["Dependencies", s.dependencies], ["In flight", s.inFlight]
+    ].filter(function (t) { return t[1] != null; });
+    root.append(el("div", { class: "tiles" }, tiles.map(function (t) {
+      return el("div", { class: "tile" }, [el("div", { class: "value", text: t[1] }), el("div", { class: "label", text: t[0] })]);
+    })));
+  }
+
+  function verdictPill(verdict) {
+    const cls = verdict === "start now" ? "s-ok" : verdict === "unknown" ? "s-muted" : "s-warn";
+    return el("span", { class: "pill " + cls, text: verdict || "unknown" });
+  }
+
+  function startNext(items) {
+    return table(
+      [{ label: "Issue", cls: "num" }, { label: "Title" }, { label: "Priority" }, { label: "Conflict verdict" }],
+      items.map(function (i) {
+        return el("tr", {}, [
+          el("td", { class: "num" }, issueLink(i.number)), el("td", {}, i.title),
+          el("td", {}, priorityPill(i.priority)), el("td", {}, [verdictPill(i.verdict), i.note ? el("div", { class: "meta" }, withIssueLinks(i.note)) : null])
+        ]);
+      })
+    );
+  }
+
+  function wait(items) {
+    return table(
+      [{ label: "Issue", cls: "num" }, { label: "Title" }, { label: "Waits on" }],
+      items.map(function (i) {
+        return el("tr", {}, [el("td", { class: "num" }, issueLink(i.number)), el("td", {}, i.title), el("td", {}, withIssueLinks(i.waitsOn))]);
+      })
+    );
+  }
+
+  function clusters(items) {
+    return table(
+      [{ label: "Kind" }, { label: "Issues" }, { label: "Proposed action" }],
+      items.map(function (c) {
+        const links = [];
+        (c.issues || []).forEach(function (n, idx) {
+          if (idx) links.push(", ");
+          links.push(issueLink(n));
+          if (n === c.original) links.push(" (original)");
+        });
+        const cls = c.kind === "duplicate" ? "s-bad" : "s-warn";
+        return el("tr", {}, [el("td", {}, el("span", { class: "pill " + cls, text: c.kind })), el("td", { class: "nowrap" }, links), el("td", {}, withIssueLinks(c.action))]);
+      })
+    );
+  }
+
+  function dependencies(items) {
+    const kinds = { "blocked-by": "blocked by", "parent": "parent", "suspect": "suspect edge" };
+    return table(
+      [{ label: "Issue", cls: "num" }, { label: "Kind" }, { label: "Target", cls: "num" }, { label: "Reason" }],
+      items.map(function (d) {
+        const cls = d.kind === "suspect" ? "s-bad" : "s-muted";
+        return el("tr", {}, [
+          el("td", { class: "num" }, issueLink(d.issue)), el("td", {}, el("span", { class: "pill " + cls, text: kinds[d.kind] || d.kind })),
+          el("td", { class: "num" }, issueLink(d.target)), el("td", {}, withIssueLinks(d.reason))
+        ]);
+      })
+    );
+  }
+
+  function needsTriage(items) {
+    return table(
+      [{ label: "Issue", cls: "num" }, { label: "Title" }, { label: "Why soon" }],
+      items.map(function (i) {
+        return el("tr", {}, [el("td", { class: "num" }, issueLink(i.number)), el("td", {}, i.title), el("td", {}, withIssueLinks(i.why))]);
+      })
+    );
+  }
+
+  function ranking(items) {
+    return table(
+      [{ label: "Rank", cls: "num" }, { label: "Issue", cls: "num" }, { label: "Title" }, { label: "Current" }, { label: "Proposed" }, { label: "Deciding rule" }],
+      items.map(function (r) {
+        const changed = (r.current || null) !== (r.proposed || null);
+        return el("tr", { class: changed ? "changed" : "" }, [
+          el("td", { class: "num", text: r.rank }), el("td", { class: "num" }, issueLink(r.number)), el("td", {}, r.title),
+          el("td", {}, priorityPill(r.current)), el("td", {}, priorityPill(r.proposed)), el("td", {}, withIssueLinks(r.rule))
+        ]);
+      })
+    );
+  }
+
+  function statusPill(change) {
+    const status = change.status || "skipped";
+    const cls = status === "applied" ? "s-ok" : status === "failed" ? "s-bad" : "s-muted";
+    return el("span", { class: "pill " + cls, text: status });
+  }
+
+  function changes(items) {
+    const wrapper = el("div");
+    let output;
+    if (!applied) {
+      output = el("output");
+      const copy = el("button", { class: "primary", type: "button", text: "Copy selection" });
+      const all = el("button", { type: "button", text: "Select all" });
+      const none = el("button", { type: "button", text: "Select none" });
+      wrapper.append(el("div", { class: "toolbar" }, [copy, all, none, output]));
+      copy.addEventListener("click", function () {
+        const text = selectionText();
+        navigator.clipboard.writeText(text).then(
+          function () { output.textContent = "Copied: " + text + " — paste it into the terminal."; },
+          function () { output.textContent = "Copy failed. Type in the terminal: " + text; }
+        );
+      });
+      all.addEventListener("click", function () { setAll(true); });
+      none.addEventListener("click", function () { setAll(false); });
+    }
+
+    const headers = [{ label: applied ? "Status" : "Apply", cls: "narrow" }, { label: "#", cls: "num" }, { label: "Change" }];
+    wrapper.append(table(headers, items.map(function (c) {
+      const first = applied
+        ? statusPill(c)
+        : el("input", { type: "checkbox", checked: "", "data-id": c.id, "aria-label": "Apply change " + c.id });
+      return el("tr", {}, [
+        el("td", { class: "narrow" }, first), el("td", { class: "num", text: c.id }),
+        el("td", {}, [
+          c.description ? el("div", {}, withIssueLinks(c.description)) : null,
+          el("code", { text: c.command }),
+          c.error ? el("div", { class: "error", text: c.error }) : null
+        ])
+      ]);
+    })));
+
+    function boxes() { return Array.from(wrapper.querySelectorAll("input[type=checkbox]")); }
+    function selectionText() {
+      const ids = boxes().filter(function (b) { return b.checked; }).map(function (b) { return b.dataset.id; });
+      return ids.length ? "apply " + ids.join(", ") : "apply none";
+    }
+    function setAll(value) { boxes().forEach(function (b) { b.checked = value; }); refresh(); }
+    function refresh() { if (output) output.textContent = selectionText(); }
+    wrapper.addEventListener("change", refresh);
+    setTimeout(refresh);
+    return wrapper;
+  }
+
+  document.title = "Grooming report — " + data.repo + " — " + data.date;
+  header();
+  section("Start next", data.startNext, startNext);
+  section("Wait", data.wait, wait);
+  section("Duplicates and overlaps", data.clusters, clusters);
+  section("Dependencies", data.dependencies, dependencies);
+  section("Needs triage", data.needsTriage, needsTriage);
+  section("Proposed changes", data.changes, changes);
+  section("Full ranking", data.ranking, ranking);
+})();
+</script>
+</body>
+</html>
